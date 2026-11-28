@@ -174,7 +174,9 @@ final class AndroidUpdate {
 
     private static void verifyPackage(Context context, File candidate, long expectedCode) throws Exception {
         PackageManager manager = context.getPackageManager();
-        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        // Android 9's archive parser collects certificates only when GET_SIGNATURES is set.
+        int flags = PackageManager.GET_SIGNATURES;
+        if (Build.VERSION.SDK_INT >= 28) flags |= PackageManager.GET_SIGNING_CERTIFICATES;
         PackageInfo installed = manager.getPackageInfo(context.getPackageName(), flags);
         PackageInfo archive = manager.getPackageArchiveInfo(candidate.getAbsolutePath(), flags);
         if (archive == null || !context.getPackageName().equals(archive.packageName)
