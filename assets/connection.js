@@ -611,7 +611,18 @@
         if (action === "browse") s.browsing = value;
         else s.screen = value;
         render();
-        if (action === "browse") refreshSlides(s).then(() => { if (currentSession(s)) repaint(); });
+        if (action === "browse") {
+          revealPresentation(value);
+          const openedAt = panel.scrollTop;
+          const playlistId = s.playlistId;
+          refreshSlides(s).then(() => {
+            if (!currentSession(s)) return;
+            const stillOpening = s.browsing === value && s.playlistId === playlistId
+              && state.tab === "Playlist" && !settingsOpen && Math.abs(panel.scrollTop - openedAt) <= 1;
+            repaint();
+            if (stillOpening) revealPresentation(value);
+          });
+        }
         return true;
       }
       if (!canSend(s)) return true;

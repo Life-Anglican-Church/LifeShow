@@ -181,6 +181,15 @@ function confirmAction(message) {
   }, { once: true }));
 }
 
+function revealPresentation(value) {
+  const row = [...panel.querySelectorAll('button[data-action="browse"]')]
+    .find(button => button.dataset.value === value);
+  if (!row) return;
+  const context = Math.min(40, Math.round(panel.clientHeight * 0.12));
+  const offset = row.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+  panel.scrollTop += offset - context;
+}
+
 panel.addEventListener("click", async event => {
   const button = event.target.closest("button[data-action]");
   if (!button || button.disabled) return;
@@ -197,7 +206,11 @@ panel.addEventListener("click", async event => {
   }
   if (window.connection?.panelAction(action, value)) return;
   switch (action) {
-    case "browse": state.browsing = Number(value); break;
+    case "browse":
+      state.browsing = Number(value);
+      render();
+      revealPresentation(value);
+      return;
     case "slide": openSlide(Number(value)); return;
     case "macro": macros[value].run(); announce(`${macros[value].name} fired`); break;
     case "prop":
