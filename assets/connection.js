@@ -77,7 +77,7 @@
     if (callback) callback(code, body);
   };
 
-  function request(s, path, parse = true, allowEmpty = false, remoteLogo = false) {
+  function request(s, path, parse = true, allowEmpty = false, remoteLogo = false, image = false) {
     return new Promise((resolve, reject) => {
       if (!window.LifeShowNative) {
         reject(new Error("Connection mode is available in the Android app."));
@@ -99,11 +99,12 @@
           reject(error);
           return;
         }
-        try { resolve(parse ? JSON.parse(body) : undefined); }
+        try { resolve(image ? body : parse ? JSON.parse(body) : undefined); }
         catch (_) { reject(new Error("ProPresenter returned an unexpected response.")); }
       });
       try {
         if (remoteLogo) window.LifeShowNative.clearToLogo(number, s.address, s.remotePort, s.remotePassword);
+        else if (image) window.LifeShowNative.getImage(number, s.address, path);
         else window.LifeShowNative.get(number, s.address, path);
       }
       catch (error) {
@@ -168,6 +169,7 @@
       s.error = "";
       if (s.notice === "Command accepted.") s.notice = "";
       repaint();
+      refreshRemoteImage(s);
       await refreshPlaylist(s);
       if (!currentSession(s) || s.busy) return;
       await Promise.all([refreshTab(s), refreshSlides(s), refreshCatalog(s)]);
@@ -218,7 +220,7 @@
   }
 
   async function refreshSlides(s) {
-    if (state.tab !== "Playlist") return;
+    if (state.tab !== "Playlist" && state.tab !== "Remote") return;
     const item = s.items.find(entry => itemKey(entry) === s.browsing);
     if (item?.type !== "presentation") return;
     const playlistId = s.playlistId;
@@ -261,7 +263,7 @@
       && !list(groups).some(group => list(group.slides).length === 0);
     const slides = (useArrangement ? ordered : groups).flatMap(group => list(group.slides).filter(Boolean).map(slide => ({
       enabled: slide.enabled !== false, title: group.name?.trim() || slide.label || showTitle(slide.text) || "Slide",
-      preview: showTitle(slide.text)
+      text: typeof slide.text === "string" ? slide.text : "", preview: showTitle(slide.text)
     }))).map((slide, index) => ({ ...slide, index }));
     s.slideStatus.set(itemKey(item), slides.length ? "" : "No slides were returned for this item.");
     s.slides.set(key, { at: performance.now(), presentationId: uuid(presentation) || target,
@@ -275,7 +277,7 @@
       macros: "/v1/macros", props: "/v1/props", looks: "/v1/looks", look: "/v1/look/current",
       screens: "/v1/stage/screens", layouts: "/v1/stage/layouts", layoutMap: "/v1/stage/layout_map"
     };
-    const forTab = { Playlist: [], Macros: [], Props: ["props"], Looks: ["looks", "look"], Stage: ["screens", "layouts", "layoutMap"] };
+    const forTab = { Remote: [], Playlist: [], Macros: [], Props: ["props"], Looks: ["looks", "look"], Stage: ["screens", "layouts", "layoutMap"] };
     const keys = ["macros", ...forTab[tab]].filter(key => now - (s.infoAt[key] ?? -Infinity) > (key === "macros" ? 5000 : 1700));
     // Fetch one option view at a time to keep show-state reads ahead of ancillary data.
     if (keys.length > 2 && keys[0] === "macros" && s.infoAt.macros !== undefined) keys.shift();
@@ -446,6 +448,64 @@
         row(name(layout), "layout", uuid(layout), "", equalId(layout, mapping(selected)) ? "CURRENT" : "", "", locked)).join(""))) : "");
   }
 
+  function remoteImagePath(s) {
+    const cursor = s.data?.cursor;
+    const target = uuid(cursor?.presentation_id);
+    if (!target || !Number.isInteger(cursor.index) || cursor.index < 0 || !s.data?.slide?.current?.uuid) return "";
+    const playlist = uuid(s.data.active.playlist);
+    const index = id(s.data.active.playlist_item || s.data.active.item)?.index;
+    if (playlist && Number.isInteger(index) && index >= 0) {
+      return "/v1/playlist/" + part(playlist) + "/" + index + "/thumbnail/" + cursor.index;
+    }
+    return "/v1/presentation/" + part(target) + "/thumbnail/" + cursor.index;
+  }
+
+  async function refreshRemoteImage(s) {
+    if (state.tab !== "Remote" || !remoteLandscape.matches || !window.LifeShowNative?.getImage) return;
+    const path = remoteImagePath(s);
+    if (!path) return;
+    const key = path + "|" + s.data.slide.current.uuid;
+    if (s.remoteImage?.key === key) return;
+    const image = { key, data: "" };
+    s.remoteImage = image;
+    try {
+      image.data = await request(s, path, false, false, false, true);
+    } catch (_) {
+      // Keep the text preview when ProPresenter has no thumbnail for this cue.
+    }
+    if (currentSession(s) && s.remoteImage === image && state.tab === "Remote") repaint();
+  }
+
+  function connectedRemote(s, following) {
+    const active = activeRow(s);
+    const selected = s.items.find(item => itemKey(item) === s.browsing);
+    const items = s.items.filter(item => item.type === "presentation" && itemKey(item));
+    const activeSet = activeSlideSet(s, active);
+    const live = activeSet?.slides[s.data?.cursor?.index];
+    const selectedLive = Boolean(selected && selected === active);
+    const slides = (selectedLive ? activeSet : null)?.slides
+      || s.slides.get((selectedLive ? "active:" : "browse:") + s.browsing)?.slides || [];
+    const path = remoteImagePath(s);
+    const imageKey = path && path + "|" + s.data.slide.current.uuid;
+    return remoteMarkup({
+      items: items.map(item => ({key:itemKey(item), label:name(item)})),
+      selected: s.browsing, playlistName: s.catalog.find(item => item.key === s.playlistId)?.label || name(s.data?.active.playlist) || "Playlist",
+      liveTitle: [name(s.data?.cursor?.presentation_id) || name(s.data?.active.item), live?.title].filter(Boolean).join(" · ") || "Current slide",
+      liveBadge: isFresh(s) && !s.error ? "LIVE" : "LAST KNOWN",
+      liveText: s.data?.slide?.current?.text || (s.data?.slide?.current?.uuid ? live?.text : ""),
+      image: imageKey && s.remoteImage?.key === imageKey ? s.remoteImage.data : "",
+      destination: following,
+      start: selected?.type === "presentation" && !selectedLive && Number.isInteger(id(selected)?.index)
+        ? (canSend(s) ? "enabled" : "disabled") : "",
+      rows: slides.map(slide => ({
+        key:slide.index, title:slide.title, preview:slide.preview,
+        disabled: !canSend(s) || !selectedLive || !activeSet?.safeOrder || !slide.enabled,
+        badge: selectedLive && slide.index === s.data?.cursor?.index ? "LIVE" : ""
+      })),
+      message: selected && !slides.length ? s.slideStatus.get(s.browsing) || "Loading slides…" : (!items.length ? "No presentations in this playlist." : "")
+    });
+  }
+
   function renderConnected(s) {
     const data = s.data;
     const activeCue = data?.slide?.current;
@@ -460,10 +520,14 @@
     logo.title = s.remotePassword ? "Show the logo configured in ProPresenter 7."
       : "Enter the PP7 Remote Controller password in Connection.";
     const target = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
-    const html = `<h2 id="heading">${state.tab}</h2>` + (state.tab === "Playlist" ? playlist(s) : options(s));
+    const html = state.tab === "Remote" ? connectedRemote(s, following)
+      : `<h2 id="heading">${state.tab}</h2>` + (state.tab === "Playlist" ? playlist(s) : options(s));
     if (s.panelMarkup !== html || panel.querySelector("#heading")?.textContent !== state.tab) {
       s.panelMarkup = html;
+      const oldScroll = panel.querySelector(".remote-list")?.scrollTop || 0;
       panel.innerHTML = html;
+      const remoteList = panel.querySelector(".remote-list");
+      if (remoteList) remoteList.scrollTop = oldScroll;
       if (target) [...panel.querySelectorAll("button")].find(button => !button.disabled
         && button.dataset.action === target.action && button.dataset.value === target.value)?.focus({preventScroll:true});
     }
@@ -601,6 +665,15 @@
       if (session.remotePassword) send(session, null, false, null, true);
       return true;
     },
+    enterRemote() {
+      if (!session) return;
+      const active = activeRow(session);
+      if (active?.type === "presentation") session.browsing = itemKey(active);
+      else if (!session.items.some(item => item.type === "presentation" && itemKey(item) === session.browsing)) {
+        session.browsing = itemKey(session.items.find(item => item.type === "presentation"));
+      }
+      tick(session);
+    },
     actionContext() {
       return session ? [session, session.armGeneration] : null;
     },
@@ -612,7 +685,7 @@
         else s.screen = value;
         render();
         if (action === "browse") {
-          revealPresentation(value);
+          if (state.tab === "Playlist") revealPresentation(value);
           const openedAt = panel.scrollTop;
           const playlistId = s.playlistId;
           refreshSlides(s).then(() => {

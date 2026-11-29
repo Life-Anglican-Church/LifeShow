@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -14,7 +15,9 @@ import android.widget.FrameLayout;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -241,6 +244,47 @@ public final class MainActivity extends Activity {
         public void cancelLogo() {
             main.post(() -> {
                 if (logoCommand != null) logoCommand.cancel();
+            });
+        }
+
+        @JavascriptInterface
+        public void getImage(int requestId, String address, String path) {
+            network.execute(() -> {
+                int code = 0;
+                String result = "";
+                try {
+                    HttpUrl server = HttpUrl.parse(address);
+                    if (server == null || !server.username().isEmpty() || !server.password().isEmpty()
+                            || !path.matches("/v1/(?:presentation/[a-zA-Z0-9-]+|playlist/[a-zA-Z0-9-]+/[0-9]+)/thumbnail/[0-9]+")) {
+                        throw new IOException("Invalid slide image address.");
+                    }
+                    Request request = new Request.Builder().url(server.newBuilder().encodedPath(path).build())
+                        .header("Accept", "image/jpeg, image/png").build();
+                    try (Response response = http.newCall(request).execute()) {
+                        if (response.isSuccessful() && response.body() != null) {
+                            String type = response.header("Content-Type", "").split(";")[0].trim();
+                            if ("image/jpeg".equals(type) || "image/png".equals(type)) {
+                                try (InputStream input = response.body().byteStream();
+                                     ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                                    byte[] buffer = new byte[8192];
+                                    for (int count; (count = input.read(buffer)) != -1;) {
+                                        if (output.size() + count > 1024 * 1024) throw new IOException("Slide image is too large.");
+                                        output.write(buffer, 0, count);
+                                    }
+                                    result = "data:" + type + ";base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);
+                                    code = 200;
+                                }
+                            }
+                        } else {
+                            code = response.code();
+                        }
+                    }
+                } catch (IOException | RuntimeException ignored) {
+                    // Remote can continue displaying the current slide text.
+                }
+                final int responseCode = code;
+                final String responseBody = result;
+                runOnUiThread(() -> respond(requestId, responseCode, responseBody));
             });
         }
 
