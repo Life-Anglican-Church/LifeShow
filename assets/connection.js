@@ -260,7 +260,7 @@
     const nativeOrder = fromActive && !list(presentation.arrangements).length
       && !list(groups).some(group => list(group.slides).length === 0);
     const slides = (useArrangement ? ordered : groups).flatMap(group => list(group.slides).filter(Boolean).map(slide => ({
-      enabled: slide.enabled !== false, title: slide.label || group.name || showTitle(slide.text) || "Slide",
+      enabled: slide.enabled !== false, title: group.name?.trim() || slide.label || showTitle(slide.text) || "Slide",
       preview: showTitle(slide.text)
     }))).map((slide, index) => ({ ...slide, index }));
     s.slideStatus.set(itemKey(item), slides.length ? "" : "No slides were returned for this item.");
