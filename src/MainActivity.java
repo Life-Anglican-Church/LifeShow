@@ -49,7 +49,8 @@ public final class MainActivity extends Activity {
     private WebView webView;
     private UpdateController updates;
     private LogoCommand logoCommand;
-    private boolean foreground;
+    private volatile boolean foreground;
+    private volatile StagePreview stagePreview;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -91,6 +92,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         foreground = false;
+        stopStagePreview();
         updates.pause();
         if (logoCommand != null) logoCommand.cancel();
         webView.evaluateJavascript("window.pauseLifeShow && window.pauseLifeShow()", null);
@@ -111,6 +113,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopStagePreview();
         updates.close();
         http.dispatcher().cancelAll();
         network.shutdownNow();
@@ -219,6 +222,99 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void stopStagePreview() {
+        StagePreview previous = stagePreview;
+        stagePreview = null;
+        if (previous != null) previous.socket.cancel();
+    }
+
+    private final class StagePreview extends WebSocketListener {
+        final int token;
+        final String password;
+        final String layout;
+        WebSocket socket;
+        private boolean authenticated;
+        private boolean subscribed;
+        private long lastFrame;
+        private boolean stopped;
+
+        StagePreview(int token, String password, String layout) {
+            this.token = token;
+            this.password = password;
+            this.layout = layout;
+        }
+
+        void emit(String kind, String value) {
+            runOnUiThread(() -> {
+                if (stagePreview != this || !foreground || isDestroyed()) return;
+                webView.evaluateJavascript("window.receiveStagePreview(" + token + ","
+                    + JSONObject.quote(kind) + "," + JSONObject.quote(value) + ")", null);
+            });
+        }
+
+        void fail(String reason) {
+            stopped = true;
+            emit("error", reason);
+            socket.cancel();
+        }
+
+        @Override public void onOpen(WebSocket ws, Response response) {
+            if (stagePreview != this) return;
+            try {
+                ws.send(new JSONObject().put("acn", "ath").put("ptl", 610).put("pwd", password).toString());
+            } catch (JSONException error) { fail("Stage App authentication failed."); }
+        }
+
+        @Override public void onMessage(WebSocket ws, String text) {
+            if (stagePreview != this || text.length() > 1400000) return;
+            try {
+                JSONObject message = new JSONObject(text);
+                String action = message.optString("acn");
+                if ("ath".equals(action) && !authenticated) {
+                    if (!message.optBoolean("ath") && message.optInt("ath") != 1) {
+                        fail("Check the Stage App password.");
+                        return;
+                    }
+                    authenticated = true;
+                    ws.send("{\"acn\":\"asl\"}");
+                } else if ("asl".equals(action) && authenticated && !subscribed) {
+                    org.json.JSONArray layouts = message.optJSONArray("ary");
+                    String uid = "";
+                    if (layouts != null) for (int index = 0; index < layouts.length(); index++) {
+                        JSONObject entry = layouts.optJSONObject(index);
+                        if (entry == null || !(layout.equals(entry.optString("nme")) || layout.equalsIgnoreCase(entry.optString("uid")))) continue;
+                        if (!uid.isEmpty()) { fail("More than one Stage layout has that name."); return; }
+                        uid = entry.optString("uid");
+                    }
+                    if (!uid.matches("[a-zA-Z0-9-]{1,80}")) {
+                        fail("Stage preview layout was not found.");
+                        return;
+                    }
+                    subscribed = ws.send(new JSONObject().put("acn", "fv").put("uid", uid).toString());
+                    if (subscribed) emit("waiting", "Waiting for Stage App frames");
+                } else if (subscribed && "RVLiveStream_frameData".equals(message.optString("RVLiveStream_action"))) {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (now - lastFrame < 125) return;
+                    String payload = message.optString("RVLiveStream_frameData");
+                    if (!payload.startsWith("/9j/") || !payload.matches("[A-Za-z0-9+/=]{4,1399000}")) return;
+                    lastFrame = now;
+                    emit("frame", "data:image/jpeg;base64," + payload);
+                }
+            } catch (JSONException ignored) {
+                // Additional Stage App messages can be ignored by this preview.
+            }
+        }
+
+        @Override public void onClosing(WebSocket ws, int code, String reason) {
+            ws.close(1000, null);
+            emit("error", "Stage App preview disconnected.");
+        }
+
+        @Override public void onFailure(WebSocket ws, Throwable error, Response response) {
+            if (stagePreview == this && !stopped) emit("error", "Stage App preview connection unavailable.");
+        }
+    }
+
     private final class NetworkBridge {
         @JavascriptInterface
         public void clearToLogo(int requestId, String address, int port, String password) {
@@ -245,6 +341,25 @@ public final class MainActivity extends Activity {
             main.post(() -> {
                 if (logoCommand != null) logoCommand.cancel();
             });
+        }
+
+        @JavascriptInterface
+        public void startStagePreview(int token, String address, int port, String password, String layout) {
+            main.post(() -> {
+                stopStagePreview();
+                HttpUrl host = HttpUrl.parse(address);
+                if (!foreground || host == null || !host.username().isEmpty() || !host.password().isEmpty()
+                        || port < 1 || port > 65535 || layout.isEmpty()) return;
+                StagePreview preview = new StagePreview(token, password, layout);
+                stagePreview = preview;
+                preview.socket = http.newWebSocket(new Request.Builder()
+                    .url(host.newBuilder().port(port).encodedPath("/stagedisplay").build()).build(), preview);
+            });
+        }
+
+        @JavascriptInterface
+        public void closeStagePreview() {
+            main.post(() -> stopStagePreview());
         }
 
         @JavascriptInterface

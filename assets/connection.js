@@ -448,6 +448,69 @@
         row(name(layout), "layout", uuid(layout), "", equalId(layout, mapping(selected)) ? "CURRENT" : "", "", locked)).join(""))) : "");
   }
 
+  let stageToken = 0;
+  let stageChannel = null;
+  const stageLayoutDefault = "LifeSHOW Main Preview";
+
+  function closeStageChannel() {
+    if (!stageChannel) return;
+    clearTimeout(stageChannel.expiry);
+    stageChannel = null;
+    window.LifeShowNative?.closeStagePreview?.();
+  }
+
+  function syncStageChannel(s) {
+    const wanted = s?.stageEnabled && state.tab === "Remote" && remoteLandscape.matches
+      && !settingsOpen && !document.hidden && window.LifeShowNative?.startStagePreview;
+    if (!wanted) { closeStageChannel(); return; }
+    if (stageChannel?.session === s) return;
+    closeStageChannel();
+    stageChannel = { session: s, token: ++stageToken, status: "Connecting Stage App preview…", frame: "" };
+    const channel = stageChannel;
+    channel.expiry = setTimeout(() => {
+      if (stageChannel !== channel || channel.frame) return;
+      channel.status = "No Stage App frames · showing slide text";
+      paintStageFrame();
+    }, 5000);
+    window.LifeShowNative.startStagePreview(channel.token, s.address, s.stagePort, s.stagePassword, s.stageLayout);
+  }
+
+  function paintStageFrame() {
+    const channel = stageChannel;
+    const frame = panel.querySelector("#stage-preview-frame");
+    if (!frame) return;
+    const status = panel.querySelector("#stage-preview-status");
+    const text = panel.querySelector(".remote-preview-text");
+    frame.hidden = !channel?.frame;
+    if (channel?.frame) {
+      if (frame.getAttribute("src") !== channel.frame) frame.src = channel.frame;
+    } else frame.removeAttribute("src");
+    if (text) text.hidden = !frame.hidden;
+    const label = channel?.status || "Stage App preview unavailable · showing slide text";
+    if (status.textContent !== label) status.textContent = label;
+  }
+
+  window.receiveStagePreview = (token, kind, value) => {
+    const channel = stageChannel;
+    if (!channel || channel.token !== token || !remoteLandscape.matches || document.hidden) return;
+    if (kind === "waiting") return;
+    clearTimeout(channel.expiry);
+    if (kind === "frame" && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(value)) {
+      channel.frame = value;
+      channel.status = "Stage App preview · " + channel.session.stageLayout;
+      channel.expiry = setTimeout(() => {
+        if (stageChannel !== channel) return;
+        channel.frame = "";
+        channel.status = "Stage App frames paused · showing slide text";
+        paintStageFrame();
+      }, 4000);
+    } else {
+      channel.frame = "";
+      channel.status = value + " · showing slide text";
+    }
+    paintStageFrame();
+  };
+
   function remoteImagePath(s) {
     const cursor = s.data?.cursor;
     const target = uuid(cursor?.presentation_id);
@@ -461,7 +524,7 @@
   }
 
   async function refreshRemoteImage(s) {
-    if (state.tab !== "Remote" || !remoteLandscape.matches || !window.LifeShowNative?.getImage) return;
+    if (s.stageEnabled || state.tab !== "Remote" || !remoteLandscape.matches || !window.LifeShowNative?.getImage) return;
     const path = remoteImagePath(s);
     if (!path) return;
     const key = path + "|" + s.data.slide.current.uuid;
@@ -493,7 +556,8 @@
       liveTitle: [name(s.data?.cursor?.presentation_id) || name(s.data?.active.item), live?.title].filter(Boolean).join(" · ") || "Current slide",
       liveBadge: isFresh(s) && !s.error ? "LIVE" : "LAST KNOWN",
       liveText: s.data?.slide?.current?.text || (s.data?.slide?.current?.uuid ? live?.text : ""),
-      image: imageKey && s.remoteImage?.key === imageKey ? s.remoteImage.data : "",
+      stagePreview: s.stageEnabled && remoteLandscape.matches,
+      image: !s.stageEnabled && imageKey && s.remoteImage?.key === imageKey ? s.remoteImage.data : "",
       destination: following,
       start: selected?.type === "presentation" && !selectedLive && Number.isInteger(id(selected)?.index)
         ? (canSend(s) ? "enabled" : "disabled") : "",
@@ -507,6 +571,7 @@
   }
 
   function renderConnected(s) {
+    syncStageChannel(s);
     const data = s.data;
     const activeCue = data?.slide?.current;
     document.querySelector("#cue-label").textContent = isFresh(s) ? "Current cue" : data ? "Last known cue" : "Current cue";
@@ -531,10 +596,12 @@
       if (target) [...panel.querySelectorAll("button")].find(button => !button.disabled
         && button.dataset.action === target.action && button.dataset.value === target.value)?.focus({preventScroll:true});
     }
+    paintStageFrame();
   }
 
   function showSettings() {
     settingsOpen = true;
+    closeStageChannel();
     if (session) {
       disarm(session);
       session.panelMarkup = null;
@@ -548,10 +615,17 @@
         <label>PP7 Remote port<input name="remotePort" type="number" inputmode="numeric" min="1" max="65535" placeholder="Same as API port" value="${escape(lastRemotePort)}"></label>
         <label>PP7 Remote Controller password<input name="remotePassword" type="password" autocomplete="off"></label>
         <div class="muted">Clear to Logo uses ProPresenter Remote. Enable its Controller option in ProPresenter’s Network settings. The password is kept only for this session.</div>
+        <label class="stage-preview-toggle"><input name="stageEnabled" type="checkbox"> Try Stage App preview in landscape</label>
+        <label>Stage layout name<input name="stageLayout" type="text" value="${escape(session?.stageLayout || stageLayoutDefault)}"></label>
+        <label>Stage App port<input name="stagePort" type="number" inputmode="numeric" min="1" max="65535" placeholder="Same as API port" value="${escape(session?.stagePortOverride || "")}"></label>
+        <label>Stage App password<input name="stagePassword" type="password" autocomplete="off"></label>
+        <div class="muted">In ProPresenter, enable Stage App and use a Stage layout with Screen Preview set to Main Screen.</div>
         <div class="settings-error muted" role="alert"></div>
         <button class="card" type="submit">Connect in Monitor</button>
         <button class="card" id="demo" type="button">Use offline Demo</button>
       </form>`;
+    panel.querySelector("[name=stageEnabled]").checked = session?.stageEnabled || false;
+    panel.querySelector("[name=stagePassword]").value = session?.stagePassword || "";
     panel.querySelector("[name=remotePassword]").value = session?.remotePassword || "";
     panel.querySelector("form").addEventListener("submit", event => {
       event.preventDefault();
@@ -573,7 +647,13 @@
       try { localStorage.setItem("address", lastAddress); localStorage.setItem("remotePort", lastRemotePort); } catch (_) {}
       stop();
       session = {
-        address: lastAddress, remotePort, remotePassword, items: [], browsing: null, slides: new Map(), slideStatus: new Map(),
+        address: lastAddress, remotePort, remotePassword,
+        stageEnabled: form.elements.stageEnabled.checked,
+        stageLayout: form.elements.stageLayout.value.trim() || stageLayoutDefault,
+        stagePortOverride: form.elements.stagePort.value,
+        stagePort: Number(form.elements.stagePort.value) || apiPort,
+        stagePassword: form.elements.stagePassword.value,
+        items: [], browsing: null, slides: new Map(), slideStatus: new Map(),
         catalog: [], selectedPlaylist: "",
         info: {}, infoAt: {}, verified: -Infinity, playlistAt: 0, live: false, busy: false,
         armGeneration: 0, notice: "", polling: false, awaitingSync: false
@@ -592,6 +672,7 @@
   }
 
   function stop() {
+    closeStageChannel();
     if (!session) return;
     disarm(session);
     clearTimeout(session.timer);
@@ -614,6 +695,7 @@
     repaint();
   });
   window.pauseLifeShow = () => {
+    closeStageChannel();
     if (!session) return;
     disarm(session);
     session.verified = -Infinity;

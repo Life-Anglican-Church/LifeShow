@@ -41,14 +41,16 @@ const remoteEscape = value => String(value ?? "").replace(/[&<>"']/g, ch =>
 
 function remoteMarkup(view) {
   const { items, selected, playlistName, liveTitle, liveText, liveBadge, image, destination,
-    start, rows, message } = view;
+    start, rows, message, stagePreview } = view;
   const previewText = liveText || "No slide preview available";
   return `<h2 id="heading" class="remote-heading">Remote</h2><div class="remote">
     <section class="remote-live" aria-label="Current slide">
       <div class="remote-meta"><span class="remote-live-tag">${remoteEscape(liveBadge)}</span> ${remoteEscape(liveTitle)}</div>
+      ${stagePreview ? '<div id="stage-preview-status" class="muted" role="status"></div>' : ""}
       <div class="remote-preview ${previewText.length > 160 ? "long-copy" : ""}">
+        ${stagePreview ? '<img id="stage-preview-frame" alt="Stage App preview frame" hidden>' : ""}
         ${remoteLandscape.matches && /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(image || "")
-          ? `<img src="${image}" alt="Rendered current slide">` : `<div>${remoteEscape(previewText)}</div>`}
+          ? `<img src="${image}" alt="Rendered current slide">` : `<div class="remote-preview-text">${remoteEscape(previewText)}</div>`}
       </div>
     </section>
     <section class="remote-list" aria-label="Presentation slides">
