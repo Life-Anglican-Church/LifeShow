@@ -1,0 +1,47 @@
+{
+  "name": "lifeshow-desktop",
+  "version": "0.9.2",
+  "description": "LifeSHOW desktop companion for ProPresenter",
+  "author": "Life Anglican Church",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "node prepare.cjs && electron-builder --win dir --x64 && node package-win.cjs",
+    "prestart": "node prepare.cjs"
+  },
+  "dependencies": {
+    "ws": "8.21.0"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "org.lifeac.lifeshow",
+    "productName": "LifeSHOW",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "network.cjs",
+      "window-state.cjs",
+      "ui/**/*",
+      "lifeshow.ico",
+      "lifeshow-icon.png"
+    ],
+    "win": {
+      "target": [
+        "dir"
+      ],
+      "icon": "lifeshow.ico",
+      "signExecutable": false
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Life-Anglican-Church/LifeShow.git"
+  }
+}

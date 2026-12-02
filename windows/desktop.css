@@ -1,0 +1,29 @@
+.shell { max-width: none; }
+button, select { touch-action: manipulation; }
+nav button { min-height: 48px; }
+@media (max-width: 400px) {
+  header, footer, .cue-area, main { padding-inline: 8px; }
+  .header-actions button { padding-inline: 6px; }
+  nav { gap: 1px; }
+  nav button { font-size: .67rem; }
+}
+@media (max-height: 520px) {
+  header, footer { padding-block: 4px; }
+  .wordmark { width: 88px; }
+  .cue { padding: 4px 8px; }
+  .cue #cue-title { font-size: 1rem; }
+  .cue #live { font-size: .72rem; }
+  .utility button { min-height: 44px; }
+  nav button { grid-auto-flow: row; gap: 2px; }
+  nav svg { width: 17px; height: 17px; }
+  .remote-controls .remote-next { min-height: 72px; }
+  .remote-preview { min-height: 54px; padding-block: 5px; }
+}
+@media (max-height: 450px) and (max-width: 719px) {
+  footer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: center; }
+  footer nav { margin: 0; grid-column: 1 / -1; }
+  footer .utility { margin: 0; }
+  footer .utility button { padding-inline: 6px; }
+  footer .transport { grid-template-columns: minmax(65px,1fr) minmax(0,2fr); gap: 4px; }
+  footer .transport button { padding-inline: 3px; font-size: .82rem; }
+}
