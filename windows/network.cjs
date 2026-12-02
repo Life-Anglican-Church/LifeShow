@@ -99,13 +99,19 @@ function stagePreview(address, port, password, layout, callback) {
   let phase = 'auth';
   let closed = false;
   let last = 0;
+  let unexpected = 0;
+  let deadline = setTimeout(() => close('Stage App timed out during ' + phase), 8000);
   function close(message) {
     if (closed) return;
     closed = true;
+    clearTimeout(deadline);
     ws.terminate();
     if (message) callback('error', message);
   }
-  ws.on('open', () => ws.send(JSON.stringify({ acn: 'ath', ptl: 610, pwd: password })));
+  ws.on('open', () => {
+    callback('waiting', 'Stage App connected · authenticating');
+    ws.send(JSON.stringify({ acn: 'ath', ptl: 610, pwd: password }));
+  });
   ws.on('message', raw => {
     if (closed) return;
     let data;
@@ -114,6 +120,7 @@ function stagePreview(address, port, password, layout, callback) {
     if (phase === 'auth' && data.acn === 'ath') {
       if (data.ath !== true && Number(data.ath) !== 1) return close('Check the Stage App password.');
       phase = 'layouts';
+      callback('waiting', 'Stage App authenticated · finding layout');
       ws.send(JSON.stringify({ acn: 'asl' }));
     } else if (phase === 'layouts' && data.acn === 'asl') {
       const matches = (Array.isArray(data.ary) ? data.ary : []).filter(item =>
@@ -122,14 +129,17 @@ function stagePreview(address, port, password, layout, callback) {
         return close('Stage preview layout is missing or ambiguous.');
       }
       phase = 'frames';
+      clearTimeout(deadline);
       ws.send(JSON.stringify({ acn: 'fv', uid: matches[0].uid }));
-      callback('waiting', 'Waiting for Stage App frames');
+      callback('waiting', 'Stage layout found · waiting for image frames');
     } else if (phase === 'frames' && data.RVLiveStream_action === 'RVLiveStream_frameData') {
       const jpeg = data.RVLiveStream_frameData;
       const now = Date.now();
       if (now - last >= 125 && typeof jpeg === 'string' && /^\/9j\/[a-z0-9+/=]+$/i.test(jpeg)) {
         last = now;
         callback('frame', 'data:image/jpeg;base64,' + jpeg);
+      } else if (typeof jpeg !== 'string' || !/^\/9j\/[a-z0-9+/=]+$/i.test(jpeg)) {
+        if (++unexpected === 1) callback('waiting', 'Stage App sent an unsupported image frame');
       }
     }
   });
