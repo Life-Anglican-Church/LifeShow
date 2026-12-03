@@ -1,9 +1,11 @@
 package com.showremote.demo;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -13,7 +15,9 @@ import android.widget.FrameLayout;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -43,8 +47,10 @@ public final class MainActivity extends Activity {
         .build();
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView webView;
+    private UpdateController updates;
     private LogoCommand logoCommand;
-    private boolean foreground;
+    private volatile boolean foreground;
+    private volatile StagePreview stagePreview;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -72,24 +78,43 @@ public final class MainActivity extends Activity {
         content.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         setContentView(content);
         webView.loadUrl(APP_URL);
+        updates = new UpdateController(this);
+        updates.start(savedInstanceState);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         foreground = true;
+        updates.resume();
     }
 
     @Override
     protected void onPause() {
         foreground = false;
+        stopStagePreview();
+        updates.pause();
         if (logoCommand != null) logoCommand.cancel();
         webView.evaluateJavascript("window.pauseLifeShow && window.pauseLifeShow()", null);
         super.onPause();
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        updates.save(state);
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        updates.activityResult(request);
+    }
+
+    @Override
     protected void onDestroy() {
+        stopStagePreview();
+        updates.close();
         http.dispatcher().cancelAll();
         network.shutdownNow();
         webView.removeJavascriptInterface("LifeShowNative");
@@ -197,6 +222,99 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void stopStagePreview() {
+        StagePreview previous = stagePreview;
+        stagePreview = null;
+        if (previous != null) previous.socket.cancel();
+    }
+
+    private final class StagePreview extends WebSocketListener {
+        final int token;
+        final String password;
+        final String layout;
+        WebSocket socket;
+        private boolean authenticated;
+        private boolean subscribed;
+        private long lastFrame;
+        private boolean stopped;
+
+        StagePreview(int token, String password, String layout) {
+            this.token = token;
+            this.password = password;
+            this.layout = layout;
+        }
+
+        void emit(String kind, String value) {
+            runOnUiThread(() -> {
+                if (stagePreview != this || !foreground || isDestroyed()) return;
+                webView.evaluateJavascript("window.receiveStagePreview(" + token + ","
+                    + JSONObject.quote(kind) + "," + JSONObject.quote(value) + ")", null);
+            });
+        }
+
+        void fail(String reason) {
+            stopped = true;
+            emit("error", reason);
+            socket.cancel();
+        }
+
+        @Override public void onOpen(WebSocket ws, Response response) {
+            if (stagePreview != this) return;
+            try {
+                ws.send(new JSONObject().put("acn", "ath").put("ptl", 610).put("pwd", password).toString());
+            } catch (JSONException error) { fail("Stage App authentication failed."); }
+        }
+
+        @Override public void onMessage(WebSocket ws, String text) {
+            if (stagePreview != this || text.length() > 1400000) return;
+            try {
+                JSONObject message = new JSONObject(text);
+                String action = message.optString("acn");
+                if ("ath".equals(action) && !authenticated) {
+                    if (!message.optBoolean("ath") && message.optInt("ath") != 1) {
+                        fail("Check the Stage App password.");
+                        return;
+                    }
+                    authenticated = true;
+                    ws.send("{\"acn\":\"asl\"}");
+                } else if ("asl".equals(action) && authenticated && !subscribed) {
+                    org.json.JSONArray layouts = message.optJSONArray("ary");
+                    String uid = "";
+                    if (layouts != null) for (int index = 0; index < layouts.length(); index++) {
+                        JSONObject entry = layouts.optJSONObject(index);
+                        if (entry == null || !(layout.equals(entry.optString("nme")) || layout.equalsIgnoreCase(entry.optString("uid")))) continue;
+                        if (!uid.isEmpty()) { fail("More than one Stage layout has that name."); return; }
+                        uid = entry.optString("uid");
+                    }
+                    if (!uid.matches("[a-zA-Z0-9-]{1,80}")) {
+                        fail("Stage preview layout was not found.");
+                        return;
+                    }
+                    subscribed = ws.send(new JSONObject().put("acn", "fv").put("uid", uid).toString());
+                    if (subscribed) emit("waiting", "Waiting for Stage App frames");
+                } else if (subscribed && "RVLiveStream_frameData".equals(message.optString("RVLiveStream_action"))) {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (now - lastFrame < 125) return;
+                    String payload = message.optString("RVLiveStream_frameData");
+                    if (!payload.startsWith("/9j/") || !payload.matches("[A-Za-z0-9+/=]{4,1399000}")) return;
+                    lastFrame = now;
+                    emit("frame", "data:image/jpeg;base64," + payload);
+                }
+            } catch (JSONException ignored) {
+                // Additional Stage App messages can be ignored by this preview.
+            }
+        }
+
+        @Override public void onClosing(WebSocket ws, int code, String reason) {
+            ws.close(1000, null);
+            emit("error", "Stage App preview disconnected.");
+        }
+
+        @Override public void onFailure(WebSocket ws, Throwable error, Response response) {
+            if (stagePreview == this && !stopped) emit("error", "Stage App preview connection unavailable.");
+        }
+    }
+
     private final class NetworkBridge {
         @JavascriptInterface
         public void clearToLogo(int requestId, String address, int port, String password) {
@@ -222,6 +340,66 @@ public final class MainActivity extends Activity {
         public void cancelLogo() {
             main.post(() -> {
                 if (logoCommand != null) logoCommand.cancel();
+            });
+        }
+
+        @JavascriptInterface
+        public void startStagePreview(int token, String address, int port, String password, String layout) {
+            main.post(() -> {
+                stopStagePreview();
+                HttpUrl host = HttpUrl.parse(address);
+                if (!foreground || host == null || !host.username().isEmpty() || !host.password().isEmpty()
+                        || port < 1 || port > 65535 || layout.isEmpty()) return;
+                StagePreview preview = new StagePreview(token, password, layout);
+                stagePreview = preview;
+                preview.socket = http.newWebSocket(new Request.Builder()
+                    .url(host.newBuilder().port(port).encodedPath("/stagedisplay").build()).build(), preview);
+            });
+        }
+
+        @JavascriptInterface
+        public void closeStagePreview() {
+            main.post(() -> stopStagePreview());
+        }
+
+        @JavascriptInterface
+        public void getImage(int requestId, String address, String path) {
+            network.execute(() -> {
+                int code = 0;
+                String result = "";
+                try {
+                    HttpUrl server = HttpUrl.parse(address);
+                    if (server == null || !server.username().isEmpty() || !server.password().isEmpty()
+                            || !path.matches("/v1/(?:presentation/[a-zA-Z0-9-]+|playlist/[a-zA-Z0-9-]+/[0-9]+)/thumbnail/[0-9]+")) {
+                        throw new IOException("Invalid slide image address.");
+                    }
+                    Request request = new Request.Builder().url(server.newBuilder().encodedPath(path).build())
+                        .header("Accept", "image/jpeg, image/png").build();
+                    try (Response response = http.newCall(request).execute()) {
+                        if (response.isSuccessful() && response.body() != null) {
+                            String type = response.header("Content-Type", "").split(";")[0].trim();
+                            if ("image/jpeg".equals(type) || "image/png".equals(type)) {
+                                try (InputStream input = response.body().byteStream();
+                                     ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                                    byte[] buffer = new byte[8192];
+                                    for (int count; (count = input.read(buffer)) != -1;) {
+                                        if (output.size() + count > 1024 * 1024) throw new IOException("Slide image is too large.");
+                                        output.write(buffer, 0, count);
+                                    }
+                                    result = "data:" + type + ";base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);
+                                    code = 200;
+                                }
+                            }
+                        } else {
+                            code = response.code();
+                        }
+                    }
+                } catch (IOException | RuntimeException ignored) {
+                    // Remote can continue displaying the current slide text.
+                }
+                final int responseCode = code;
+                final String responseBody = result;
+                runOnUiThread(() -> respond(requestId, responseCode, responseBody));
             });
         }
 

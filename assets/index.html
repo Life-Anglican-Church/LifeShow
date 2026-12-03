@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#15110f">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file:; base-uri 'none'; form-action 'none'">
-<title>LifeShow</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data:; base-uri 'none'; form-action 'none'">
+<title>LifeSHOW</title>
 <link rel="stylesheet" href="style.css">
 <script defer src="app.js"></script>
 <script defer src="connection.js"></script>
@@ -13,7 +13,8 @@
 <body>
 <div class="shell">
   <header>
-    <img class="wordmark" src="lifeshow-logo.png" alt="LifeShow">
+    <div class="header-start"><button id="remote-exit" type="button" aria-label="Back to main controls" hidden>‹</button>
+      <img class="wordmark" src="lifeshow-logo.png" alt="LifeSHOW"></div>
     <div class="header-actions">
       <button id="control" hidden>Enable Live</button>
       <button id="settings" aria-expanded="false">Connect</button>
@@ -34,6 +35,14 @@
     <nav aria-label="Show controls" id="nav"></nav>
   </footer>
 </div>
+<dialog id="action-confirmation" aria-labelledby="action-title" aria-describedby="action-message">
+  <h2 id="action-title">Confirm action</h2>
+  <p id="action-message"></p>
+  <div class="confirmation-actions">
+    <button type="button" value="cancel" autofocus>Cancel</button>
+    <button type="button" value="confirm">Confirm</button>
+  </div>
+</dialog>
 <div id="feedback" role="status" aria-live="polite"></div>
 </body>
 </html>
