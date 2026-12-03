@@ -469,8 +469,14 @@
     const channel = stageChannel;
     channel.expiry = setTimeout(() => {
       if (stageChannel !== channel || channel.frame) return;
-      channel.status += " · no frames yet";
+      channel.status += " · no frames yet; retrying shortly";
       paintStageFrame();
+      channel.expiry = setTimeout(() => {
+        if (stageChannel !== channel) return;
+        closeStageChannel();
+        syncStageChannel(channel.session);
+        paintStageFrame();
+      }, 10000);
     }, 5000);
     window.LifeShowNative.startStagePreview(channel.token, s.address, s.stagePort, s.stagePassword, s.stageLayout);
   }
