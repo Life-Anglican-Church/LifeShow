@@ -1,0 +1,65 @@
+name: Android keep-awake build
+on:
+  push:
+    branches: [fix/android-remote-keep-awake]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          mkdir -p "$RUNNER_TEMP/deps"
+          cd "$RUNNER_TEMP/deps"
+          curl -fsSLO https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.33.0/ecj-3.33.0.jar
+          curl -fsSLO https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp/3.14.9/okhttp-3.14.9.jar
+          curl -fsSLO https://repo.maven.apache.org/maven2/com/squareup/okio/okio/1.17.2/okio-1.17.2.jar
+      - name: Compile and verify APK
+        id: build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LIFESHOW_KEYSTORE_BASE64 }}
+          LIFESHOW_STORE_PASSWORD: ${{ secrets.LIFESHOW_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          export ECJ_JAR="$RUNNER_TEMP/deps/ecj-3.33.0.jar"
+          export OKHTTP_JAR="$RUNNER_TEMP/deps/okhttp-3.14.9.jar"
+          export OKIO_JAR="$RUNNER_TEMP/deps/okio-1.17.2.jar"
+          export LIFESHOW_KEYSTORE="$RUNNER_TEMP/lifeshow.p12"
+          trap 'rm -f "$LIFESHOW_KEYSTORE"' EXIT
+          if [[ -z "$KEYSTORE_BASE64" || -z "$LIFESHOW_STORE_PASSWORD" ]]; then
+            echo "No release key configured; compiling with a disposable CI-only key."
+            export LIFESHOW_STORE_PASSWORD="$(openssl rand -hex 24)"
+            keytool -genkeypair -alias ci-only -keyalg RSA -keysize 2048 -validity 2 -storetype PKCS12 -keystore "$LIFESHOW_KEYSTORE" -storepass "$LIFESHOW_STORE_PASSWORD" -dname "CN=CI only"
+            bash build-beta.sh "$RUNNER_TEMP/ci-only.apk"
+            echo "signed_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$LIFESHOW_KEYSTORE"
+          mkdir -p dist
+          bash build-beta.sh dist/lifeshow-0.9.2-beta.apk
+          git fetch --depth=1 origin android-downloads
+          git show FETCH_HEAD:updates/lifeshow-0.9.1-beta.apk > "$RUNNER_TEMP/previous.apk"
+          cert() {
+            "$ANDROID_BUILD_TOOLS/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+          }
+          previous="$(cert "$RUNNER_TEMP/previous.apk")"
+          current="$(cert dist/lifeshow-0.9.2-beta.apk)"
+          test -n "$previous" && test "$previous" = "$current"
+          echo "signed_release=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.build.outputs.signed_release == 'true'
+        with:
+          name: lifeshow-0.9.2-beta-verified
+          path: dist/lifeshow-0.9.2-beta.apk
+          if-no-files-found: error
