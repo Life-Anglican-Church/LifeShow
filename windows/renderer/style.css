@@ -195,7 +195,7 @@ nav { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .remote-controls .remote-next { min-height: clamp(60px, 16vh, 105px); font-size: 1.55rem; }
 }
 
-#stage-preview-frame[hidden], .remote-preview-text[hidden] { display: none; }
+.remote-preview [hidden] { display: none !important; }
 .remote-live:has(#stage-preview-status) { grid-template-rows: auto auto minmax(0, 1fr); }
 .settings-form .stage-preview-toggle { display: flex; align-items: center; gap: 8px; }
 .settings-form .stage-preview-toggle input { width: 22px; min-height: 22px; }

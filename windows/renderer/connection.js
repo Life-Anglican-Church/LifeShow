@@ -469,8 +469,14 @@
     const channel = stageChannel;
     channel.expiry = setTimeout(() => {
       if (stageChannel !== channel || channel.frame) return;
-      channel.status = "No Stage App frames · showing slide text";
+      channel.status += " · no frames yet; retrying shortly";
       paintStageFrame();
+      channel.expiry = setTimeout(() => {
+        if (stageChannel !== channel) return;
+        closeStageChannel();
+        syncStageChannel(channel.session);
+        paintStageFrame();
+      }, 10000);
     }, 5000);
     window.LifeShowNative.startStagePreview(channel.token, s.address, s.stagePort, s.stagePassword, s.stageLayout);
   }
@@ -480,20 +486,24 @@
     const frame = panel.querySelector("#stage-preview-frame");
     if (!frame) return;
     const status = panel.querySelector("#stage-preview-status");
-    const text = panel.querySelector(".remote-preview-text");
+    const fallback = panel.querySelector(".remote-preview-text, .remote-preview img:not(#stage-preview-frame)");
     frame.hidden = !channel?.frame;
     if (channel?.frame) {
       if (frame.getAttribute("src") !== channel.frame) frame.src = channel.frame;
     } else frame.removeAttribute("src");
-    if (text) text.hidden = !frame.hidden;
-    const label = channel?.status || "Stage App preview unavailable · showing slide text";
-    if (status.textContent !== label) status.textContent = label;
+    if (fallback) fallback.hidden = !frame.hidden;
+    const label = channel?.status || "Stage App preview unavailable · using fallback";
+    if (status && status.textContent !== label) status.textContent = label;
   }
 
   window.receiveStagePreview = (token, kind, value) => {
     const channel = stageChannel;
     if (!channel || channel.token !== token || !remoteLandscape.matches || document.hidden) return;
-    if (kind === "waiting") return;
+    if (kind === "waiting") {
+      channel.status = value;
+      paintStageFrame();
+      return;
+    }
     clearTimeout(channel.expiry);
     if (kind === "frame" && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(value)) {
       channel.frame = value;
@@ -501,12 +511,24 @@
       channel.expiry = setTimeout(() => {
         if (stageChannel !== channel) return;
         channel.frame = "";
-        channel.status = "Stage App frames paused · showing slide text";
+        channel.status = "Stage App frames paused · using fallback";
         paintStageFrame();
+        channel.expiry = setTimeout(() => {
+          if (stageChannel !== channel) return;
+          closeStageChannel();
+          syncStageChannel(channel.session);
+          paintStageFrame();
+        }, 10000);
       }, 4000);
     } else {
       channel.frame = "";
-      channel.status = value + " · showing slide text";
+      channel.status = value + " · using fallback";
+      channel.expiry = setTimeout(() => {
+        if (stageChannel !== channel) return;
+        closeStageChannel();
+        syncStageChannel(channel.session);
+        paintStageFrame();
+      }, 10000);
     }
     paintStageFrame();
   };
@@ -524,7 +546,7 @@
   }
 
   async function refreshRemoteImage(s) {
-    if (s.stageEnabled || state.tab !== "Remote" || !remoteLandscape.matches || !window.LifeShowNative?.getImage) return;
+    if (state.tab !== "Remote" || !remoteLandscape.matches || !window.LifeShowNative?.getImage) return;
     const path = remoteImagePath(s);
     if (!path) return;
     const key = path + "|" + s.data.slide.current.uuid;
@@ -557,7 +579,7 @@
       liveBadge: isFresh(s) && !s.error ? "LIVE" : "LAST KNOWN",
       liveText: s.data?.slide?.current?.text || (s.data?.slide?.current?.uuid ? live?.text : ""),
       stagePreview: s.stageEnabled && remoteLandscape.matches,
-      image: !s.stageEnabled && imageKey && s.remoteImage?.key === imageKey ? s.remoteImage.data : "",
+      image: imageKey && s.remoteImage?.key === imageKey ? s.remoteImage.data : "",
       destination: following,
       start: selected?.type === "presentation" && !selectedLive && Number.isInteger(id(selected)?.index)
         ? (canSend(s) ? "enabled" : "disabled") : "",
