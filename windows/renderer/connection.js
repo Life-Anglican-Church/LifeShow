@@ -486,14 +486,14 @@
     const frame = panel.querySelector("#stage-preview-frame");
     if (!frame) return;
     const status = panel.querySelector("#stage-preview-status");
-    const text = panel.querySelector(".remote-preview-text, .remote-preview img:not(#stage-preview-frame)");
+    const fallback = panel.querySelector(".remote-preview-text, .remote-preview img:not(#stage-preview-frame)");
     frame.hidden = !channel?.frame;
     if (channel?.frame) {
       if (frame.getAttribute("src") !== channel.frame) frame.src = channel.frame;
     } else frame.removeAttribute("src");
-    if (text) text.hidden = !frame.hidden;
+    if (fallback) fallback.hidden = !frame.hidden;
     const label = channel?.status || "Stage App preview unavailable · using fallback";
-    if (status.textContent !== label) status.textContent = label;
+    if (status && status.textContent !== label) status.textContent = label;
   }
 
   window.receiveStagePreview = (token, kind, value) => {
