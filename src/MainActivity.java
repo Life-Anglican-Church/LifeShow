@@ -11,6 +11,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.view.WindowManager;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -50,6 +51,15 @@ public final class MainActivity extends Activity {
     private UpdateController updates;
     private LogoCommand logoCommand;
     private volatile boolean foreground;
+    private boolean presentationAwake;
+
+    private void applyScreenPolicy() {
+        if (foreground && presentationAwake) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
     private volatile StagePreview stagePreview;
 
     @Override
@@ -86,12 +96,14 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         foreground = true;
+        applyScreenPolicy();
         updates.resume();
     }
 
     @Override
     protected void onPause() {
         foreground = false;
+        applyScreenPolicy();
         stopStagePreview();
         updates.pause();
         if (logoCommand != null) logoCommand.cancel();
@@ -316,6 +328,15 @@ public final class MainActivity extends Activity {
     }
 
     private final class NetworkBridge {
+        @JavascriptInterface
+        public void setPresentationAwake(boolean awake) {
+            main.post(() -> {
+                if (isDestroyed()) return;
+                presentationAwake = awake;
+                applyScreenPolicy();
+            });
+        }
+
         @JavascriptInterface
         public void clearToLogo(int requestId, String address, int port, String password) {
             main.post(() -> {
