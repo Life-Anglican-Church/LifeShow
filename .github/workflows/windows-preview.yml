@@ -1,0 +1,26 @@
+name: Windows preview verification
+on:
+  push:
+    branches: [fix/stage-preview-diagnostics]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  preview-tests:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate JavaScript syntax
+        run: |
+          node --check network.cjs
+          node --check renderer/connection.js
+          node --check renderer/app.js
+      - name: Stage preview regression tests
+        run: node --test network.test.cjs
