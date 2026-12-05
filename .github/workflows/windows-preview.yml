@@ -24,3 +24,44 @@ jobs:
           node --check renderer/app.js
       - name: Stage preview regression tests
         run: node --test network.test.cjs
+  installer:
+    if: github.event_name == 'push'
+    needs: preview-tests
+    runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $candidates = @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe")
+          $nsis = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $nsis) { throw "NSIS compiler not found" }
+          "MAKENSIS=$nsis" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install pinned dependencies
+        run: npm ci
+      - name: Build Windows x64 installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run build:win
+      - name: Verify installer and record SHA256
+        shell: pwsh
+        run: |
+          $file = Get-Item dist/LifeSHOW-Setup-0.9.3-x64.exe
+          if ($file.Length -lt 1MB) { throw "Unexpectedly small installer" }
+          $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($file.Name)" | Set-Content dist/LifeSHOW-Setup-0.9.3-x64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LifeSHOW-Windows-0.9.3-test
+          path: |
+            windows/dist/LifeSHOW-Setup-0.9.3-x64.exe
+            windows/dist/LifeSHOW-Setup-0.9.3-x64.sha256
+          if-no-files-found: error
