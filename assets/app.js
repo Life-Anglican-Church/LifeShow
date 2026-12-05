@@ -171,7 +171,16 @@ const views = {
     }).join("")}</div>` : ""}`
 };
 
+let lastPresentationAwake;
+function syncPresentationAwake() {
+  const awake = state.tab === "Remote" || state.tab === "Presentation";
+  if (lastPresentationAwake === awake) return;
+  window.LifeShowNative?.setPresentationAwake?.(awake);
+  lastPresentationAwake = awake;
+}
+
 function render() {
+  syncPresentationAwake();
   document.querySelector(".shell").classList.toggle("remote-mode", state.tab === "Remote");
   document.querySelector("#remote-exit").hidden = state.tab !== "Remote";
   nav.querySelectorAll("button").forEach(button => {
